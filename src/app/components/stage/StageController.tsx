@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { MotionConfig } from 'framer-motion';
 import PanelWrapper from './PanelWrapper';
 import LandingPanel from './LandingPanel';
 import HeroPanel from './HeroPanel';
@@ -12,103 +13,120 @@ import StageNavbar from './StageNavbar';
 import ProjectDetailModal from './ProjectDetailModal';
 import { portfolioData } from '@/app/data/portfolioData';
 
-const STAGE_NAMES = ['LANDING', 'HERO', 'ABOUT', 'PROJECTS', 'EXPERIENCE', 'CONTACT'];
-const TOTAL_STAGES = 6;
+const STAGE_IDS = [
+  'stage-landing',
+  'stage-hero',
+  'stage-about',
+  'stage-projects',
+  'stage-experience',
+  'stage-contact',
+] as const;
+
+const STAGE_HASHES = ['', '#hero', '#about', '#projects', '#experience', '#contact'] as const;
+const NAV_STAGES = [
+  { index: 1, name: 'HERO' },
+  { index: 2, name: 'ABOUT' },
+  { index: 3, name: 'PROJECTS' },
+  { index: 4, name: 'EXPERIENCE' },
+  { index: 5, name: 'CONTACT' },
+];
+const TOTAL_STAGES = STAGE_IDS.length;
+
+function parseStageFromLocation(): number | null {
+  if (typeof window === 'undefined') return null;
+  const params = new URLSearchParams(window.location.search);
+  const stageParam = params.get('stage');
+  if (stageParam !== null) {
+    const s = parseInt(stageParam, 10);
+    if (!Number.isNaN(s) && s >= 0 && s < TOTAL_STAGES) return s;
+  }
+  const hash = window.location.hash.toLowerCase();
+  const hashIndex = STAGE_HASHES.indexOf(hash as (typeof STAGE_HASHES)[number]);
+  return hashIndex > 0 ? hashIndex : null;
+}
 
 export default function StageController() {
   const [activeStage, setActiveStage] = useState(0);
   const [triggerLandingExit, setTriggerLandingExit] = useState(false);
-  const isThrottled = useRef(false);
-  const touchStartY = useRef(0);
-
-  // Check URL hash/query on mount for direct stage jumping (e.g. ?stage=1 or #hero)
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      const stageParam = params.get('stage');
-      const hash = window.location.hash.toLowerCase();
-      if (stageParam !== null) {
-        const s = parseInt(stageParam, 10);
-        if (!isNaN(s) && s >= 0 && s < TOTAL_STAGES) {
-          setActiveStage(s);
-          return;
-        }
-      }
-      if (hash === '#hero') setActiveStage(1);
-      else if (hash === '#about') setActiveStage(2);
-      else if (hash === '#projects') setActiveStage(3);
-      else if (hash === '#experience') setActiveStage(4);
-      else if (hash === '#contact') setActiveStage(5);
-    }
-  }, []);
-
   const [projectModalIndex, setProjectModalIndex] = useState<number | null>(null);
 
-  // Helper to find the active scrollable container
-  const getActiveScrollContainer = useCallback((): HTMLElement | null => {
-    // 1. If ProjectDetailModal is open, modal scroll container takes precedence
-    if (projectModalIndex !== null) {
-      const modalScroll = document.querySelector('[data-modal-scroll="true"]');
-      if (modalScroll instanceof HTMLElement) return modalScroll;
+  const isThrottled = useRef(false);
+  const throttleTimer = useRef<number | null>(null);
+  const touchStartY = useRef(0);
+  const touchStartAtEdge = useRef<'top' | 'bottom' | 'both' | 'none'>('both');
+  const lastInnerWheelAt = useRef(0);
+
+  const totalProjects = portfolioData.projects.length;
+
+  const setThrottle = useCallback((ms: number) => {
+    isThrottled.current = true;
+    if (throttleTimer.current) window.clearTimeout(throttleTimer.current);
+    throttleTimer.current = window.setTimeout(() => {
+      isThrottled.current = false;
+    }, ms);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (throttleTimer.current) window.clearTimeout(throttleTimer.current);
+    };
+  }, []);
+
+  // Sync stage from URL on mount and browser back/forward
+  useEffect(() => {
+    const initial = parseStageFromLocation();
+    if (initial !== null) {
+      setActiveStage(initial);
     }
 
-    // 2. Stages 0 (Landing) and 1 (Hero) do not scroll internally
+    const onHashChange = () => {
+      const next = parseStageFromLocation();
+      if (next !== null) {
+        setProjectModalIndex(null);
+        setActiveStage(next);
+      }
+    };
+
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  const getActiveScrollContainer = useCallback((): HTMLElement | null => {
     if (activeStage <= 1) return null;
-
-    const panelIds = [
-      'stage-landing',
-      'stage-hero',
-      'stage-about',
-      'stage-projects',
-      'stage-experience',
-      'stage-contact',
-    ];
-    const activePanelId = panelIds[activeStage];
-    if (!activePanelId) return null;
-
-    const panelEl = document.getElementById(activePanelId);
+    const panelEl = document.getElementById(STAGE_IDS[activeStage]);
     if (!panelEl) return null;
-
-    // Look for element with data-section-scroll="true" inside active panel
     const scrollEl = panelEl.querySelector('[data-section-scroll="true"]');
-    if (scrollEl instanceof HTMLElement) return scrollEl;
+    return scrollEl instanceof HTMLElement ? scrollEl : null;
+  }, [activeStage]);
 
-    return null;
-  }, [activeStage, projectModalIndex]);
-
-  const goToStage = useCallback((targetIndex: number) => {
-    if (targetIndex >= 0 && targetIndex < TOTAL_STAGES) {
+  const goToStage = useCallback(
+    (targetIndex: number, updateHash = true) => {
+      if (targetIndex < 0 || targetIndex >= TOTAL_STAGES) return;
       if (targetIndex !== 3) {
         setProjectModalIndex(null);
       }
+      setTriggerLandingExit(false);
       setActiveStage(targetIndex);
-      isThrottled.current = true;
+      setThrottle(650);
 
-      // Reset scroll position of target section to top
-      const panelIds = [
-        'stage-landing',
-        'stage-hero',
-        'stage-about',
-        'stage-projects',
-        'stage-experience',
-        'stage-contact',
-      ];
-      const targetPanelId = panelIds[targetIndex];
-      if (targetPanelId) {
-        setTimeout(() => {
-          const panelEl = document.getElementById(targetPanelId);
-          const scrollEl = panelEl?.querySelector('[data-section-scroll="true"]');
-          if (scrollEl instanceof HTMLElement) {
-            scrollEl.scrollTop = 0;
-          }
-        }, 80);
+      if (updateHash && typeof window !== 'undefined') {
+        const nextHash = STAGE_HASHES[targetIndex];
+        if (nextHash && window.location.hash !== nextHash) {
+          window.history.pushState(null, '', nextHash);
+        }
       }
 
-      setTimeout(() => {
-        isThrottled.current = false;
-      }, 700);
-    }
-  }, []);
+      const targetPanelId = STAGE_IDS[targetIndex];
+      window.setTimeout(() => {
+        const panelEl = document.getElementById(targetPanelId);
+        const scrollEl = panelEl?.querySelector('[data-section-scroll="true"]');
+        if (scrollEl instanceof HTMLElement) {
+          scrollEl.scrollTop = 0;
+        }
+      }, 40);
+    },
+    [setThrottle]
+  );
 
   const handleSkipProjects = useCallback(() => {
     setProjectModalIndex(null);
@@ -123,21 +141,18 @@ export default function StageController() {
     if (isThrottled.current) return;
 
     if (activeStage === 0) {
-      // Trigger the 3D scattering & fly-through camera transition on LandingPanel
-      isThrottled.current = true;
+      setThrottle(2000);
       setTriggerLandingExit(true);
     } else if (activeStage < TOTAL_STAGES - 1) {
       goToStage(activeStage + 1);
     }
-  }, [activeStage, goToStage]);
+  }, [activeStage, goToStage, setThrottle]);
 
   const prevStage = useCallback(() => {
     if (isThrottled.current) return;
 
-    if (activeStage > 0) {
-      if (activeStage === 1) {
-        setTriggerLandingExit(false);
-      }
+    // Stop at Hero (stage 1) so scrolling up doesn't trap users in the intro splash
+    if (activeStage > 1) {
       goToStage(activeStage - 1);
     }
   }, [activeStage, goToStage]);
@@ -145,47 +160,44 @@ export default function StageController() {
   const handleLandingAdvance = useCallback(() => {
     setActiveStage(1);
     setTriggerLandingExit(false);
-    setTimeout(() => {
-      isThrottled.current = false;
-    }, 600);
-  }, []);
+    setThrottle(500);
+    if (typeof window !== 'undefined' && !window.location.hash) {
+      window.history.replaceState(null, '', '#hero');
+    }
+  }, [setThrottle]);
 
-  // Wheel listener with intelligent in-section scroll boundary detection
+  const handleLandingStartExit = useCallback(() => {
+    setThrottle(2000);
+  }, [setThrottle]);
+
+  // Wheel navigation with momentum protection
   useEffect(() => {
     const handleWheel = (e: WheelEvent) => {
       if (Math.abs(e.deltaY) < 15) return;
-      if (isThrottled.current) return;
-
-      // When ProjectDetailModal is open, let the user scroll inside modal naturally
-      if (projectModalIndex !== null) {
-        return;
-      }
+      if (projectModalIndex !== null) return;
 
       const scrollContainer = getActiveScrollContainer();
-
       if (scrollContainer) {
         const { scrollTop, scrollHeight, clientHeight } = scrollContainer;
         const maxScroll = scrollHeight - clientHeight;
 
-        // If the section has room to scroll internally
         if (maxScroll > 15) {
-          if (e.deltaY > 0) {
-            // Scrolling DOWN: only advance if already at bottom of section
-            const isAtBottom = scrollTop >= maxScroll - 20;
-            if (!isAtBottom) {
-              // Allow normal in-section scroll
-              return;
-            }
-          } else {
-            // Scrolling UP: only go back if already at top of section
-            const isAtTop = scrollTop <= 20;
-            if (!isAtTop) {
-              // Allow normal in-section scroll
-              return;
-            }
+          const isAtBottom = scrollTop >= maxScroll - 20;
+          const isAtTop = scrollTop <= 20;
+
+          if ((e.deltaY > 0 && !isAtBottom) || (e.deltaY < 0 && !isAtTop)) {
+            lastInnerWheelAt.current = Date.now();
+            return;
+          }
+
+          // Require a brief pause after hitting the edge so trackpad inertia doesn't jump stages
+          if (Date.now() - lastInnerWheelAt.current < 380) {
+            return;
           }
         }
       }
+
+      if (isThrottled.current) return;
 
       if (e.deltaY > 0) {
         nextStage();
@@ -198,44 +210,40 @@ export default function StageController() {
     return () => window.removeEventListener('wheel', handleWheel);
   }, [nextStage, prevStage, getActiveScrollContainer, projectModalIndex]);
 
-  // Touch swipe listener for mobile devices with in-section boundary check
+  // Touch navigation: only advance if the swipe STARTED at the scroll boundary
   useEffect(() => {
     const handleTouchStart = (e: TouchEvent) => {
       touchStartY.current = e.touches[0].clientY;
+      const scrollContainer = getActiveScrollContainer();
+      if (!scrollContainer) {
+        touchStartAtEdge.current = 'both';
+        return;
+      }
+      const { scrollTop, scrollHeight, clientHeight } = scrollContainer;
+      const maxScroll = scrollHeight - clientHeight;
+      if (maxScroll <= 15) {
+        touchStartAtEdge.current = 'both';
+      } else if (scrollTop >= maxScroll - 25) {
+        touchStartAtEdge.current = 'bottom';
+      } else if (scrollTop <= 25) {
+        touchStartAtEdge.current = 'top';
+      } else {
+        touchStartAtEdge.current = 'none';
+      }
     };
 
     const handleTouchEnd = (e: TouchEvent) => {
       if (isThrottled.current) return;
       if (projectModalIndex !== null) return;
 
-      const touchEndY = e.changedTouches[0].clientY;
-      const deltaY = touchStartY.current - touchEndY;
+      const deltaY = touchStartY.current - e.changedTouches[0].clientY;
+      if (Math.abs(deltaY) < 60) return;
 
-      if (Math.abs(deltaY) > 50) {
-        const scrollContainer = getActiveScrollContainer();
-
-        if (scrollContainer) {
-          const { scrollTop, scrollHeight, clientHeight } = scrollContainer;
-          const maxScroll = scrollHeight - clientHeight;
-
-          if (maxScroll > 15) {
-            if (deltaY > 0) {
-              // Swiping UP (scrolling down): only advance if at bottom
-              const isAtBottom = scrollTop >= maxScroll - 25;
-              if (!isAtBottom) return;
-            } else {
-              // Swiping DOWN (scrolling up): only advance if at top
-              const isAtTop = scrollTop <= 25;
-              if (!isAtTop) return;
-            }
-          }
-        }
-
-        if (deltaY > 0) {
-          nextStage();
-        } else {
-          prevStage();
-        }
+      const edge = touchStartAtEdge.current;
+      if (deltaY > 0 && (edge === 'bottom' || edge === 'both')) {
+        nextStage();
+      } else if (deltaY < 0 && (edge === 'top' || edge === 'both')) {
+        prevStage();
       }
     };
 
@@ -247,17 +255,43 @@ export default function StageController() {
     };
   }, [nextStage, prevStage, getActiveScrollContainer, projectModalIndex]);
 
-  // Keyboard navigation with in-section scroll boundary check
+  // Keyboard navigation
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (isThrottled.current) return;
-
-      if (e.key === 'Escape' && projectModalIndex !== null) {
-        setProjectModalIndex(null);
+      if (projectModalIndex !== null) {
+        if (e.key === 'Escape') {
+          setProjectModalIndex(null);
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          if (projectModalIndex < totalProjects - 1) {
+            setProjectModalIndex(projectModalIndex + 1);
+          } else {
+            setProjectModalIndex(null);
+            goToStage(4);
+          }
+        } else if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          if (projectModalIndex > 0) {
+            setProjectModalIndex(projectModalIndex - 1);
+          } else {
+            setProjectModalIndex(null);
+          }
+        }
         return;
       }
 
-      if (projectModalIndex !== null) return;
+      const target = e.target as HTMLElement | null;
+      const isInteractiveTarget =
+        target && ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON', 'A'].includes(target.tagName);
+
+      if (activeStage === 0 && (e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault();
+        nextStage();
+        return;
+      }
+
+      if (isInteractiveTarget && (e.key === ' ' || e.key === 'Enter')) return;
+      if (isThrottled.current) return;
 
       const scrollContainer = getActiveScrollContainer();
       if (scrollContainer) {
@@ -266,11 +300,9 @@ export default function StageController() {
 
         if (maxScroll > 15) {
           if (e.key === 'ArrowDown' || e.key === 'PageDown' || e.key === ' ') {
-            const isAtBottom = scrollTop >= maxScroll - 25;
-            if (!isAtBottom) return;
+            if (scrollTop < maxScroll - 25) return;
           } else if (e.key === 'ArrowUp' || e.key === 'PageUp') {
-            const isAtTop = scrollTop <= 25;
-            if (!isAtTop) return;
+            if (scrollTop > 25) return;
           }
         }
       }
@@ -286,130 +318,123 @@ export default function StageController() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [nextStage, prevStage, getActiveScrollContainer, projectModalIndex]);
+  }, [activeStage, nextStage, prevStage, getActiveScrollContainer, projectModalIndex, totalProjects, goToStage]);
 
   const isLightMode = activeStage === 3;
 
   return (
-    <div className="relative w-full h-[100dvh] overflow-hidden bg-obsidian">
-      {/* Persistent Navigation (Visible only from Hero stage onwards) */}
-      <StageNavbar activeStage={activeStage} onSelectStage={goToStage} />
+    <MotionConfig reducedMotion="user">
+      <div className="relative w-full h-[100dvh] overflow-hidden bg-obsidian">
+        <StageNavbar activeStage={activeStage} onSelectStage={goToStage} />
 
-      {/* Floating Vertical Stage Indicator / Paginator (Visible only from Hero stage onwards) */}
-      {activeStage > 0 && (
-        <div className="fixed right-4 sm:right-6 top-1/2 -translate-y-1/2 z-[9000] hidden sm:flex flex-col items-center gap-3 select-none pointer-events-auto transition-opacity duration-500">
-          {STAGE_NAMES.map((name, index) => {
-            const isCurrent = index === activeStage;
-            return (
-              <button
-                key={name}
-                onClick={() => goToStage(index)}
-                data-cursor-label={name}
-                className="group flex items-center gap-2 p-1 focus:outline-none cursor-pointer"
-                aria-label={`Jump to ${name}`}
-              >
-                <span
-                  className={`font-mono text-[9px] tracking-wider uppercase transition-opacity duration-300 hidden group-hover:block ${
-                    isLightMode ? 'text-black font-bold' : 'text-slate-100'
-                  }`}
+        {/* Right-side Stage Indicator (items-end prevents horizontal shift on label hover) */}
+        {activeStage > 0 && (
+          <div className="fixed right-3 sm:right-5 top-1/2 -translate-y-1/2 z-[8900] hidden sm:flex flex-col items-end gap-2.5 select-none pointer-events-auto transition-opacity duration-500">
+            {NAV_STAGES.map(({ index, name }) => {
+              const isCurrent = index === activeStage;
+              return (
+                <button
+                  key={name}
+                  type="button"
+                  onClick={() => goToStage(index)}
+                  data-cursor-label={name}
+                  className="group flex items-center gap-2 p-1 focus:outline-none cursor-pointer"
+                  aria-label={`Jump to ${name}`}
+                  aria-current={isCurrent ? 'step' : undefined}
                 >
-                  {name}
-                </span>
-                <span
-                  className={`transition-all duration-300 rounded-full ${
-                    isCurrent
-                      ? isLightMode
-                        ? 'w-2 h-6 bg-zinc-950'
-                        : 'w-2 h-6 bg-cyan-400 shadow-[0_0_8px_#00F0FF]'
-                      : isLightMode
-                      ? 'w-1.5 h-1.5 bg-black/20 hover:bg-black/60'
-                      : 'w-1.5 h-1.5 bg-white/20 hover:bg-white/60'
-                  }`}
-                />
-              </button>
-            );
-          })}
-        </div>
-      )}
+                  <span
+                    className={`font-mono text-[9px] tracking-wider uppercase opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity duration-200 ${
+                      isLightMode ? 'text-black font-bold' : 'text-slate-100'
+                    }`}
+                  >
+                    {name}
+                  </span>
+                  <span
+                    className={`transition-all duration-300 rounded-full shrink-0 ${
+                      isCurrent
+                        ? isLightMode
+                          ? 'w-2 h-6 bg-zinc-950'
+                          : 'w-2 h-6 bg-cyan-400 shadow-[0_0_8px_#00F0FF]'
+                        : isLightMode
+                        ? 'w-1.5 h-1.5 bg-black/25 hover:bg-black/60'
+                        : 'w-1.5 h-1.5 bg-white/25 hover:bg-white/60'
+                    }`}
+                  />
+                </button>
+              );
+            })}
+          </div>
+        )}
 
-      {/* Stage 0: Minimal Landing Screen (ONLY THE NAME) */}
-      <PanelWrapper stageIndex={0} activeStage={activeStage} id="stage-landing">
-        <LandingPanel
-          onAdvance={handleLandingAdvance}
-          isActive={activeStage === 0}
-          triggerExit={triggerLandingExit}
-        />
-      </PanelWrapper>
+        <PanelWrapper stageIndex={0} activeStage={activeStage} id="stage-landing">
+          <LandingPanel
+            onAdvance={handleLandingAdvance}
+            onStartExit={handleLandingStartExit}
+            isActive={activeStage === 0}
+            triggerExit={triggerLandingExit}
+          />
+        </PanelWrapper>
 
-      {/* Stage 1: Main Composite Hero (Portrait + Travelling Ticker + DIFFERENT) */}
-      <PanelWrapper stageIndex={1} activeStage={activeStage} id="stage-hero">
-        <HeroPanel onAdvance={() => goToStage(2)} isActive={activeStage === 1} />
-      </PanelWrapper>
+        <PanelWrapper stageIndex={1} activeStage={activeStage} id="stage-hero">
+          <HeroPanel onAdvance={() => goToStage(2)} isActive={activeStage === 1} />
+        </PanelWrapper>
 
-      {/* Stage 2: About Panel (IN PROCESS SINCE 2003) */}
-      <PanelWrapper stageIndex={2} activeStage={activeStage} id="stage-about">
-        <AboutPanel
-          onAdvance={() => goToStage(3)}
-          isActive={activeStage === 2}
-        />
-      </PanelWrapper>
+        <PanelWrapper stageIndex={2} activeStage={activeStage} id="stage-about">
+          <AboutPanel onAdvance={() => goToStage(3)} isActive={activeStage === 2} />
+        </PanelWrapper>
 
-      {/* Stage 3: Projects Panel (Turns White as in Sketch, 4 Selected Works) */}
-      <PanelWrapper stageIndex={3} activeStage={activeStage} id="stage-projects" isLight={true}>
-        <ProjectsPanel
-          onAdvance={() => goToStage(4)}
-          isActive={activeStage === 3}
+        <PanelWrapper stageIndex={3} activeStage={activeStage} id="stage-projects" isLight={true}>
+          <ProjectsPanel
+            onAdvance={() => goToStage(4)}
+            isActive={activeStage === 3}
+            onSetModalIndex={setProjectModalIndex}
+            onSkip={handleSkipProjects}
+          />
+        </PanelWrapper>
+
+        <PanelWrapper stageIndex={4} activeStage={activeStage} id="stage-experience">
+          <ExperiencePanel
+            onAdvance={() => goToStage(5)}
+            isActive={activeStage === 4}
+            onSkip={handleSkipExperience}
+          />
+        </PanelWrapper>
+
+        <PanelWrapper stageIndex={5} activeStage={activeStage} id="stage-contact">
+          <ContactPanel onBackToTop={() => goToStage(1)} isActive={activeStage === 5} />
+        </PanelWrapper>
+
+        <ProjectDetailModal
+          project={
+            projectModalIndex !== null && projectModalIndex >= 0 && projectModalIndex < totalProjects
+              ? portfolioData.projects[projectModalIndex]
+              : null
+          }
           modalIndex={projectModalIndex}
-          onSetModalIndex={setProjectModalIndex}
+          totalProjects={totalProjects}
+          onNext={() => {
+            if (projectModalIndex !== null) {
+              if (projectModalIndex < totalProjects - 1) {
+                setProjectModalIndex(projectModalIndex + 1);
+              } else {
+                setProjectModalIndex(null);
+                goToStage(4);
+              }
+            }
+          }}
+          onPrev={() => {
+            if (projectModalIndex !== null) {
+              if (projectModalIndex > 0) {
+                setProjectModalIndex(projectModalIndex - 1);
+              } else {
+                setProjectModalIndex(null);
+              }
+            }
+          }}
+          onClose={() => setProjectModalIndex(null)}
           onSkip={handleSkipProjects}
         />
-      </PanelWrapper>
-
-      {/* Stage 4: Experience Panel (Turns Black again, Connected Graph) */}
-      <PanelWrapper stageIndex={4} activeStage={activeStage} id="stage-experience">
-        <ExperiencePanel
-          onAdvance={() => goToStage(5)}
-          isActive={activeStage === 4}
-          onSkip={handleSkipExperience}
-        />
-      </PanelWrapper>
-
-      {/* Stage 5: Contact Panel (LET'S BUILD SOMETHING DIFFERENT) */}
-      <PanelWrapper stageIndex={5} activeStage={activeStage} id="stage-contact">
-        <ContactPanel onBackToTop={() => goToStage(0)} isActive={activeStage === 5} />
-      </PanelWrapper>
-
-      {/* Global Root-Level Project Detail Modal (Rendered above StageNavbar with z-[99999]) */}
-      <ProjectDetailModal
-        project={
-          projectModalIndex !== null && projectModalIndex >= 0 && projectModalIndex < 4
-            ? portfolioData.projects[projectModalIndex]
-            : null
-        }
-        modalIndex={projectModalIndex}
-        totalProjects={4}
-        onNext={() => {
-          if (projectModalIndex !== null) {
-            if (projectModalIndex < 3) {
-              setProjectModalIndex(projectModalIndex + 1);
-            } else {
-              setProjectModalIndex(null);
-              goToStage(4);
-            }
-          }
-        }}
-        onPrev={() => {
-          if (projectModalIndex !== null) {
-            if (projectModalIndex > 0) {
-              setProjectModalIndex(projectModalIndex - 1);
-            } else {
-              setProjectModalIndex(null);
-            }
-          }
-        }}
-        onClose={() => setProjectModalIndex(null)}
-        onSkip={handleSkipProjects}
-      />
-    </div>
+      </div>
+    </MotionConfig>
   );
 }

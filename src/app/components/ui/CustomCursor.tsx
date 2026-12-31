@@ -9,24 +9,27 @@ export default function CustomCursor() {
   const [label, setLabel] = useState('');
   const [isHovering, setIsHovering] = useState(false);
   const [isVisible, setIsVisible] = useState(false);
+  const [enabled, setEnabled] = useState(false);
 
   useEffect(() => {
-    // Disable on touch / mobile devices
     const isFinePointer = window.matchMedia('(pointer: fine)').matches;
     if (!isFinePointer) return;
+    setEnabled(true);
+  }, []);
+
+  useEffect(() => {
+    if (!enabled) return;
 
     const dot = dotRef.current;
     const ring = ringRef.current;
     if (!dot || !ring) return;
 
-    // Outer ring follows with smooth spring
-    const ringX = gsap.quickTo(ring, 'x', { duration: 0.1, ease: 'power2.out' });
-    const ringY = gsap.quickTo(ring, 'y', { duration: 0.1, ease: 'power2.out' });
+    const ringX = gsap.quickTo(ring, 'x', { duration: 0.12, ease: 'power2.out' });
+    const ringY = gsap.quickTo(ring, 'y', { duration: 0.12, ease: 'power2.out' });
 
     let isFirst = true;
 
     const onMouseMove = (e: MouseEvent) => {
-      // 0ms delay hardware-accurate central dot
       dot.style.transform = `translate3d(${e.clientX}px, ${e.clientY}px, 0) translate(-50%, -50%)`;
 
       if (isFirst) {
@@ -51,7 +54,7 @@ export default function CustomCursor() {
           setLabel(customLabel);
         } else if (target.tagName.toLowerCase() === 'a' && target.getAttribute('target') === '_blank') {
           setLabel('OPEN');
-        } else if (target.closest('#projects')) {
+        } else if (target.closest('#stage-projects')) {
           setLabel('VIEW');
         } else {
           setLabel('');
@@ -73,37 +76,35 @@ export default function CustomCursor() {
       document.removeEventListener('mouseenter', onMouseEnter);
       document.removeEventListener('mouseover', onMouseOver);
     };
-  }, []);
+  }, [enabled]);
+
+  if (!enabled) return null;
 
   return (
     <>
-      {/* Central pointer dot with mix-blend-mode */}
       <div
         ref={dotRef}
-        className={`fixed top-0 left-0 pointer-events-none z-[9999] rounded-full transition-opacity duration-150 mix-blend-difference ${
+        className={`fixed top-0 left-0 pointer-events-none z-[100001] rounded-full transition-opacity duration-150 mix-blend-difference ${
           isVisible ? 'opacity-100' : 'opacity-0'
-        } ${
-          isHovering ? 'w-2 h-2 bg-[#25C98A]' : 'w-1.5 h-1.5 bg-white'
-        }`}
+        } ${isHovering ? 'w-2 h-2 bg-electric' : 'w-1.5 h-1.5 bg-white'}`}
         style={{ willChange: 'transform' }}
       />
 
-      {/* Trailing magnetic ring with contextual pill label */}
       <div
         ref={ringRef}
-        className={`fixed top-0 left-0 pointer-events-none z-[9998] -translate-x-1/2 -translate-y-1/2 rounded-full transition-all duration-150 ${
+        className={`fixed top-0 left-0 pointer-events-none z-[100000] -translate-x-1/2 -translate-y-1/2 rounded-full transition-[width,height,background-color,border-color,opacity,transform] duration-150 ${
           isVisible ? 'opacity-100' : 'opacity-0'
         } ${
           isHovering && label
-            ? 'w-20 h-20 bg-[#0B3D2E]/90 border border-[#25C98A] text-[#FAF9F5] shadow-xl flex items-center justify-center scale-100'
+            ? 'w-16 h-16 bg-obsidian/90 border border-electric/80 text-white shadow-[0_0_20px_rgba(0,240,255,0.25)] flex items-center justify-center'
             : isHovering
-            ? 'w-12 h-12 border-2 border-[#25C98A] bg-[#25C98A]/10 scale-110'
-            : 'w-8 h-8 border border-[#111111]/30 dark:border-white/30 scale-100'
+            ? 'w-11 h-11 border-2 border-electric bg-electric/10'
+            : 'w-8 h-8 border border-white/30'
         }`}
         style={{ willChange: 'transform' }}
       >
         {label && isHovering && (
-          <span className="font-mono text-[9px] text-[#25C98A] font-bold tracking-widest uppercase select-none">
+          <span className="font-mono text-[8px] text-electric font-bold tracking-widest uppercase select-none">
             {label}
           </span>
         )}
